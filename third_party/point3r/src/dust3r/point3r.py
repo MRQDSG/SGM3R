@@ -682,6 +682,7 @@ class Point3R(CroCoNet):
         shape_i,
         matching_positions=None,
         matching_owner_indices=None,
+        transform_candidates=None,
         ):
         bs, img_h, img_w, _ = pts3d.shape
         img_pos_len_h = img_h // 16
@@ -690,6 +691,7 @@ class Point3R(CroCoNet):
         img_pos = img_pos.unfold(2, 16, 16)
         img_pos = img_pos.unfold(3, 16, 16)
         img_pos = img_pos.reshape(bs, 3, img_pos_len_h, img_pos_len_w, -1).mean(dim=-1).permute(0, 2, 3, 1).reshape(bs, -1, 3)
+        candidate_pos = img_pos if transform_candidates is None else transform_candidates(img_pos)
         
         feat_key = self.memory_attn_head(torch.cat((feat_i, dec_i), dim=-1))
         feat_pts = self.enc_pts_value(pts3d, shape_i)
@@ -699,7 +701,7 @@ class Point3R(CroCoNet):
         if i == 0:
             memory_feat = memory_add
             init_memory_feat = memory_feat.clone().detach()
-            chosen_pts = img_pos
+            chosen_pts = candidate_pos
         else:
             len_unit = 20
             memory_feat_list = []
@@ -707,7 +709,7 @@ class Point3R(CroCoNet):
             for j in range(bs):
                 memory_pos_j = memory_pos[j]
                 memory_feat_j = memory_feat[j]
-                img_pos_j = img_pos[j]
+                img_pos_j = candidate_pos[j]
                 new_feat_j = memory_add[j]
                 # Optional write-only addresses; decoder memory positions stay unchanged.
                 matching_trace = getattr(self, "_memory_matching_trace", None)

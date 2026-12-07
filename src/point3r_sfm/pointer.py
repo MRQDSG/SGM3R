@@ -3,11 +3,21 @@ import numpy as np
 import torch
 from .native import clone
 
+MEMORY_MODES = ('output_only', 'current', 'current_aligned', 'retroactive_se3', 'native_scale',
+                'damped025', 'damped050', 'damped_rotation', 'damped100', 'damped_continuous', 'damped_welsch',
+                'align_before_fuse')
+
 class WriteTracker:
     def __init__(self,meta=None):self.meta=copy.deepcopy(meta or []);self.payload=None
-    def begin(self,f):self.frame=f;self.old_count=len(self.meta);self.payload=None
+    def begin(self,f):self.frame=f;self.old_count=len(self.meta);self.payload=None;self.threshold=None
     def observe(self,j,threshold,min_indices,mask_add):
+        self.threshold=threshold
         assert j==0;self.payload=(min_indices.detach().cpu().numpy().copy(),mask_add.detach().cpu().numpy().copy())
+
+    def compact(self, keep):
+        self.meta = [row for row, retained in zip(self.meta, keep, strict=True) if retained]
+        for pointer_id, row in enumerate(self.meta):
+            row['pointer_id'] = pointer_id
     def finish(self,state):
         n=len(state['pos'][0]);groups={}
         if self.frame==0:
@@ -42,13 +52,23 @@ def writeback_delta(T_P_depth, T_native):
     return T_P_depth @ np.linalg.inv(T_native)
 
 
+def written_indices(writes, positions):
+    return torch.tensor([w['pointer_id'] for w in writes], device=positions.device, dtype=torch.long)
+
+
+def rigid_transform_points(points, transform):
+    rotation = torch.as_tensor(transform[:3, :3].T, device=points.device, dtype=points.dtype)
+    translation = torch.as_tensor(transform[:3, 3], device=points.device, dtype=points.dtype)
+    return points @ rotation + translation
+
+
 def correct_written_positions(state,writes,T_P_depth,T_native,*,audit=True,delta=None):
     """Existing B formula; invoke only after current output has been captured."""
     before=clone(state) if audit else None
     if delta is None:
         delta = writeback_delta(T_P_depth,T_native)
-    ids=torch.tensor([w['pointer_id'] for w in writes],device=state['pos'][0].device,dtype=torch.long);assert len(ids)>0
-    p=state['pos'][0][ids].double();state['pos'][0][ids]=(p@torch.as_tensor(delta[:3,:3].T,device=p.device)+torch.as_tensor(delta[:3,3],device=p.device)).float()
+    positions=state['pos'][0];ids=written_indices(writes,positions);assert len(ids)>0
+    positions[ids]=rigid_transform_points(positions[ids].double(),delta).float()
     result = dict(Delta=delta,corrected_pointer_count=len(ids),written_pointer_versions=writes)
     if not audit:
         return dict(result,state_audited=False)

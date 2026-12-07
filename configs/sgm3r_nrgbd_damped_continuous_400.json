@@ -1,0 +1,22 @@
+{
+  "method": "SGM3R",
+  "data_root": "/path/to/NeuralRGBD",
+  "checkpoint": "/path/to/point3r_512.pth",
+  "checkpoint_sha256": "5f5f0134aa9272c8ec6d387d43869e65d05c6743124f2b781787a83ee995d6e6",
+  "output_root": "/path/to/new/run_400",
+  "max_frames": 400,
+  "dataset": "nrgbd",
+  "schedule": "map8_query4",
+  "pnp_max_error": 6.0,
+  "query_reference_limit": 8,
+  "audit_B": false,
+  "memory_correction": "damped_continuous",
+  "translation_damping": {
+    "metric": "r_inc",
+    "tau": 0.03131442385038588
+  },
+  "scenes": [
+    "whiteroom",
+    "grey_white_room"
+  ]
+}

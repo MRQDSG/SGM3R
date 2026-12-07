@@ -8,5 +8,7 @@
   "dataset": "7scenes",
   "schedule": "map8_query4",
   "query_reference_limit": 8,
-  "audit_B": false
+  "audit_B": false,
+  "memory_correction": "damped100",
+  "depth_landmark_fallback": false
 }

@@ -24,6 +24,7 @@ class QueryResult:
     split_seconds: float = 0.
     align_seconds: float = 0.
     reference_retry_skipped: bool = False
+    sparse_depth: Optional[np.ndarray] = None
 
     def holdout_metadata(self):
         return dict(reason=self.holdout_reason, matches=self.num_held_out,

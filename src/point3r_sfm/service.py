@@ -23,6 +23,15 @@ def dump(p,x):
         raise TypeError(type(v))
     p.write_text(json.dumps(x,indent=2,default=conv,allow_nan=False))
 
+
+def place_map_pose(pose, origin, anchor, baseline, scale):
+    placed = np.eye(4)
+    placed[:3, :3] = anchor[:3, :3] @ origin[:3, :3].T @ pose[:3, :3]
+    placed[:3, 3] = (anchor[:3, 3] + scale * anchor[:3, :3] @ origin[:3, :3].T
+                     @ (pose[:3, 3] - origin[:3, 3]) / baseline)
+    return placed
+
+
 class SharedSfM:
     def __init__(self,root,config):
         import pycolmap as c
@@ -37,6 +46,10 @@ class SharedSfM:
         self.worker=ResidentWorker(self.root)
         self.query_sift_worker = QuerySiftWorker()
         self.local_extension = None
+        self.depth_landmarks = None
+        if config.get('depth_landmark_fallback', False):
+            from .sfm.depth_landmarks import DepthLandmarks
+            self.depth_landmarks = DepthLandmarks()
         if config.get('local_extension', False):
             from .sfm.local_extension import LocalMapExtension
 
@@ -54,6 +67,9 @@ class SharedSfM:
     def features(self,f):
         if f in self.keyframe_features:return self.keyframe_features[f]
         iid,_=self.dbimages[f];rr,cc,b=self.db.execute('SELECT rows,cols,data FROM keypoints WHERE image_id=?',(iid,)).fetchone();xy=np.frombuffer(b,np.float32).reshape(rr,cc)[:,:2].copy();rr,cc,b=self.db.execute('SELECT rows,cols,data FROM descriptors WHERE image_id=?',(iid,)).fetchone();de=np.frombuffer(b,np.uint8).reshape(rr,cc).astype(np.float32)/512.;self.keyframe_features[f]=(xy,de);return xy,de
+
+    def record_depth_landmarks(self, frame, pointmap, confidence):
+        self.depth_landmarks.record(frame, self.features(frame)[0], pointmap, confidence)
 
     def update(self,f,native,local):
         """Called after frame f native outputs; snapshot first usable at f+1."""
@@ -115,6 +131,24 @@ class SharedSfM:
                 observations.append(dict(point3D_id=int(pid),z_local=float(self.localz[k][ki]),z_SfM_norm=float((w[:,:3]@p.xyz+w[:,3])[2]/d),frame=k))
         beta=estimate_depth_scale(observations);self.ref=dict(a=a,b=b,beta_depth=beta,beta_center=beta_center,U_reference_c2w=self.native[a].copy(),frozen_at=f,observations=len(observations))
         dump(self.root/'depth_scale.json',self.ref);dump(self.root/'initialization_depth_observations.json',observations)
+
+    def _registered_poses(self):
+        return {int(self.rec.images[i].name[6:12]): self.rec.images[i].cam_from_world.inverse().matrix()
+                for i in self.rec.reg_image_ids()}
+
+    def _placement_reference(self, poses):
+        origin = poses[self.ref['a']]
+        baseline = float(np.linalg.norm(poses[self.ref['b']][:3, 3] - origin[:3, 3]))
+        return origin, np.asarray(self.ref['U_reference_c2w']), baseline, self.ref['beta_depth']
+
+    def anchor_poses(self):
+        """Cameras in the same frozen reference gauge as the PnP output."""
+        poses = self._registered_poses()
+        origin, anchor, baseline, scale = self._placement_reference(poses)
+        if not np.isfinite(baseline) or baseline <= np.finfo(float).eps:
+            return {}
+        return {frame: place_map_pose(pose, origin, anchor, baseline, scale)
+                for frame, pose in poses.items()}
 
     def _query_features(self, t, gray):
         if t in self.dbimages:
@@ -187,12 +221,14 @@ class SharedSfM:
                     if not p.has_point3D():continue
                     pid=int(p.point3D_id);key0=(int(m.queryIdx),pid);v=votes.setdefault(key0,[0,float(m.distance)]);v[0]+=1;v[1]=min(v[1],float(m.distance))
         pnp_calls = 0
+        native_pairs = []
         def solve():
             nonlocal pnp_calls
             usedxy=set();usedpid=set();corr=[]
             for (qi,pid),v in sorted(votes.items(),key=lambda item:(-item[1][0],item[1][1],item[0])):
                 if qi in usedxy or pid in usedpid:continue
                 usedxy.add(qi);usedpid.add(pid);corr.append((qi,pid))
+            native_pairs[:] = corr
             q=QueryResult(t,self.version,self.max_frame,False,reason='insufficient_2D_3D_correspondences',num_correspondences=len(corr))
             if b_holdout!='off':
                 q.holdout_reason = 'insufficient_correspondences'
@@ -218,12 +254,14 @@ class SharedSfM:
                     mask=np.asarray(answer['inlier_mask'],bool);q.num_inliers=int(mask.sum());w=answer['cam_from_world'].matrix();T=np.eye(4);T[:3,:3]=w[:,:3].T;T[:3,3]=-T[:3,:3]@w[:,3]
                     valid=np.isfinite(T).all() and np.allclose(T[:3,:3].T@T[:3,:3],np.eye(3),atol=1e-6) and q.num_inliers>=self.M and q.num_inliers/len(uv)>=self.cfg['pnp_min_inlier_ratio']
                     if valid:
-                        poses={int(self.rec.images[i].name[6:12]):self.rec.images[i].cam_from_world.inverse().matrix() for i in self.rec.reg_image_ids()};a=self.ref['a'];b=self.ref['b'];Ta=poses[a];d=float(np.linalg.norm(poses[b][:3,3]-Ta[:3,3]));anchor=np.asarray(self.ref['U_reference_c2w']);P=np.eye(4);P[:3,:3]=anchor[:3,:3]@Ta[:3,:3].T@T[:3,:3];P[:3,3]=anchor[:3,3]+self.ref['beta_depth']*anchor[:3,:3]@Ta[:3,:3].T@(T[:3,3]-Ta[:3,3])/d
+                        Ta,anchor,d,scale=self._placement_reference(self._registered_poses());P=place_map_pose(T,Ta,anchor,d,scale)
                         pix=uv[mask];h,wid=gray.shape;inside=np.isfinite(pix).all(1)&(pix[:,0]>=0)&(pix[:,0]<wid)&(pix[:,1]>=0)&(pix[:,1]<h)
                         if inside.all():q.success=True;q.T_P_depth=P;q.inlier_pixels=pix;q.reason='accepted'
+                        if q.success and self.cfg.get('memory_correction') == 'native_scale':
+                            q.sparse_depth = (xyz[mask] @ w[2, :3] + w[2, 3]) * (scale / d)
                         if q.success and b_holdout=='selective' and held_uv is not None:
                             align_start = time.perf_counter()
-                            X = align_map_points(held_xyz, Ta, anchor, self.ref['beta_depth']/d)
+                            X = align_map_points(held_xyz, Ta, anchor, scale/d)
                             q.held_out = HeldOutMatches(held_uv, X, gray.shape)
                             q.align_seconds = time.perf_counter() - align_start
                     if not q.success:q.reason='pnp_acceptance_failed'
@@ -247,6 +285,8 @@ class SharedSfM:
                 q.reference_fallback = True
             else:
                 q.reference_retry_skipped = True
+        if not q.success and b_holdout == 'off' and getattr(self, 'depth_landmarks', None) is not None:
+            q = self.depth_landmarks.recover(self, q, xy, des, gray.shape, native_pairs)
         q.pnp_calls = pnp_calls
         q.seconds=time.perf_counter()-started;q.validate(self.M);assert snapshot=={p.name:sha(p) for p in self.source.glob('*.bin')},'query mutated map'
         self.query_cache[key]=q

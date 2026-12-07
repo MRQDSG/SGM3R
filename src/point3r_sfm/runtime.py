@@ -11,11 +11,13 @@ def bootstrap():
 def load_config(path):
     import json
     from .b_holdout import MODES
+    from .pointer import MEMORY_MODES
     cfg=json.loads(Path(path).read_text())
-    allowed={'method','data_root','checkpoint','checkpoint_sha256','output_root','max_frames','scenes','dataset','schedule','keyframe_interval','query_interval','query_reference_limit','pnp_max_error','audit_B','b_holdout','local_extension'}
+    allowed={'method','data_root','checkpoint','checkpoint_sha256','output_root','max_frames','scenes','dataset','schedule','keyframe_interval','query_interval','query_reference_limit','pnp_max_error','audit_B','b_holdout','local_extension','memory_correction','translation_damping','cross_anchor_pruning','depth_landmark_fallback'}
     extra=set(cfg)-allowed
     if extra:raise ValueError('unknown config keys: '+', '.join(sorted(extra)))
     if cfg.get('method','SGM3R') not in ('AR','SGM3R'):raise ValueError('only the frozen SGM3R (historical AR) main method is supported')
+    cfg.setdefault('memory_correction', 'current' if cfg.get('method') == 'AR' else 'damped100')
     if 'max_frames' in cfg and cfg['max_frames'] not in [300,400,500]:raise ValueError('use the frozen300/400/500 protocols')
     if cfg.get('dataset','nrgbd') not in ('nrgbd','7scenes'):
         raise ValueError('dataset must be nrgbd or 7scenes')
@@ -38,6 +40,22 @@ def load_config(path):
         raise ValueError('b_holdout must be off, reserve, or selective')
     if type(cfg.get('local_extension', False)) is not bool:
         raise ValueError('local_extension must be a boolean')
+    if cfg.get('memory_correction', 'current') not in MEMORY_MODES:
+        raise ValueError('memory_correction must be one of: ' + ', '.join(MEMORY_MODES))
+    if type(cfg.get('cross_anchor_pruning', False)) is not bool or (
+        cfg.get('cross_anchor_pruning') and cfg.get('memory_correction') != 'damped100'
+    ):
+        raise ValueError('cross_anchor_pruning requires a boolean and damped100 when enabled')
+    if cfg.get('memory_correction') in ('damped_continuous', 'damped_welsch'):
+        from .damped_write import ContinuousTranslation
+        settings = cfg.get('translation_damping')
+        if not isinstance(settings, dict) or settings.keys() != {'metric', 'tau'} or type(settings['tau']) not in (int, float):
+            raise ValueError('translation_damping requires metric and numeric tau')
+        ContinuousTranslation(**settings)
+    elif 'translation_damping' in cfg:
+        raise ValueError('translation_damping requires damped_continuous or damped_welsch mode')
+    if type(cfg.get('depth_landmark_fallback', False)) is not bool:
+        raise ValueError('depth_landmark_fallback must be boolean')
     return cfg
 
 def load_point3r_checkpoint(model_class, path):

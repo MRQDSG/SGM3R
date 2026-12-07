@@ -4,13 +4,15 @@
 
 SGM3R uses causal sparse SfM to correct where Point3R writes to its spatial memory. The current NeuralRGBD presets use `map8/query4` with a 6-pixel query PnP reprojection threshold. The method updates the map every eight model inputs and attempts localization every four model inputs after the first successful localization. Queries start with the eight most recent registered images and expand to all registered images on failure. A successful localization places the current point map and applies rigid B correction to the pointer positions written by that frame.
 
-| NeuralRGBD frame cap, stride 2 | Sequences | Acc ↓ (mm) | Comp ↓ (mm) | NC ↑ |
-|---|---:|---:|---:|---:|
-| 300 | 9 | 85.799 | 19.555 | 0.607314 |
-| 400 | 9 | 103.506 | 28.735 | 0.612265 |
-| 500 | 9 | 131.596 | 34.141 | 0.609227 |
+| NeuralRGBD frame cap, stride 2 | Query PnP threshold | Sequences | Acc ↓ (mm) | Comp ↓ (mm) | NC ↑ |
+|---|---:|---:|---:|---:|---:|
+| 300 | 6 px | 9 | 85.173 | 19.289 | 0.608310 |
+| 400 | 6 px | 9 | 101.242 | 27.721 | 0.613700 |
+| 300 | 12 px | 9 | 85.799 | 19.555 | 0.607314 |
+| 400 | 12 px | 9 | 103.506 | 28.735 | 0.612265 |
+| 500 | 12 px | 9 | 131.596 | 34.141 | 0.609227 |
 
-These reference scores use causal prefixes of the archived 500-frame prediction run with a 12-pixel query PnP threshold. To reproduce that protocol, set `"pnp_max_error": 12.0` in the NeuralRGBD template. The current NeuralRGBD templates use 6 pixels. The 7Scenes template uses the map8/query4 schedule. The archived 7Scenes score of 76.243 mm Acc, 21.404 mm Comp, and 0.575169 NC belongs to the earlier map4/query4 run. [Method and configurations](docs/method.md)
+The 6 px rows come from separate runs using the current NeuralRGBD baseline. The 12 px rows use causal prefixes of the archived 500-frame run. To reproduce the archived protocol, set `"pnp_max_error": 12.0` in the NeuralRGBD template. The 7Scenes template uses the map8/query4 schedule. The archived 7Scenes score of 76.243 mm Acc, 21.404 mm Comp, and 0.575169 NC belongs to the earlier map4/query4 run. [Method and configurations](docs/method.md)
 
 ## Installation
 

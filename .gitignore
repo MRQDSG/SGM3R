@@ -1,0 +1,26 @@
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+.venv/
+venv/
+.env
+.env.*
+*gitee-token*
+*credentials*
+*.pth
+*.pt
+*.ckpt
+*.db
+*.db-wal
+*.db-shm
+*.zst
+runs/
+data/
+weights/
+.cache/
+.DS_Store
+
+# Local CUDA extension build artifacts
+build/
+*.o

@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "point3r-sfm"
+version = "0.1.0"
+description = "SGM3R: Sparse Geometry-Guided Memory Correction for Streaming 3D Reconstruction"
+requires-python = ">=3.10"
+dynamic = ["dependencies"]
+[project.scripts]
+point3r-sfm = "point3r_sfm.cli:main"
+[tool.setuptools.packages.find]
+where = ["src"]
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+[tool.setuptools.package-data]
+point3r_sfm = ["sfm/templates/*.py"]

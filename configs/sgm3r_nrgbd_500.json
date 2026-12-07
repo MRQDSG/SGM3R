@@ -1,0 +1,13 @@
+{
+  "method": "SGM3R",
+  "data_root": "/path/to/NeuralRGBD",
+  "checkpoint": "/path/to/point3r_512.pth",
+  "checkpoint_sha256": "5f5f0134aa9272c8ec6d387d43869e65d05c6743124f2b781787a83ee995d6e6",
+  "output_root": "/path/to/new/run_500",
+  "max_frames": 500,
+  "dataset": "nrgbd",
+  "schedule": "map8_query4",
+  "pnp_max_error": 6.0,
+  "query_reference_limit": 8,
+  "audit_B": false
+}

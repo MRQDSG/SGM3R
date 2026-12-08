@@ -27,7 +27,7 @@ def prepare(config_path):
         assert ids
         _,_,_,_,K=image_input(rgb_path(data,scene,ids[0],dataset),dataset)
         plan=dict(scene=scene,data_format=dataset,schedule=schedule,frames=len(ids),raw_frame_ids=ids,camera_params=[float(K[0,0]),float(K[1,1]),float(K[0,2]),float(K[1,2])],data_root=str(data),checkpoint=str(weights),checkpoint_sha256=cfg['checkpoint_sha256'],M=30,pnp_max_error=pnp_max_error,pnp_min_inlier_ratio=.25,keyframe_interval=keyframe_interval,LK=dict(window=21,levels=3))
-        for key in ('query_interval', 'query_reference_limit', 'audit_B', 'b_holdout', 'local_extension', 'memory_correction', 'translation_damping', 'cross_anchor_pruning', 'depth_landmark_fallback'):
+        for key in ('query_interval', 'query_reference_limit', 'audit_B', 'b_holdout', 'local_extension', 'memory_correction', 'translation_damping', 'cross_anchor_pruning', 'depth_landmark_fallback', 'writeback_arm_min_inliers'):
             if key in cfg:
                 plan[key] = cfg[key]
         d=out/'workspaces'/scene;d.mkdir(parents=True);(d/'images').mkdir();(d/'prefixes').mkdir();(d/'query_features').mkdir()

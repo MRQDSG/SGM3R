@@ -11,6 +11,7 @@ from .preprocessing import image_input, rgb_path
 from .pointer import (MEMORY_MODES, WriteTracker, correct_written_positions,
                       rigid_transform_points, writeback_delta)
 from .anchored_memory import AnchoredMemory
+from .writeback_arming import WritebackArming
 from .native_scale import NativeScale
 from .damped_write import ContinuousTranslation, damped_pose
 from .cross_anchor_pruning import prune_relocated
@@ -30,6 +31,7 @@ def predict_scene(run_root,scene,*,b_holdout_start=0,frame_timing=False,amp_dtyp
     root=Path(run_root).resolve();d=root/'workspaces'/scene;cfg=json.loads((d/'config.json').read_text());p=root/'predictions'/scene;p.mkdir(parents=True,exist_ok=True);(p/'maps').mkdir(exist_ok=True)
     b_holdout=cfg.get('b_holdout','off')
     memory_mode = cfg.get('memory_correction', 'current')
+    arming = WritebackArming(cfg.get('writeback_arm_min_inliers', 0), memory_mode)
     pruning = cfg.get('cross_anchor_pruning', False)
     if pruning and memory_mode != 'damped100':
         raise ValueError('cross-anchor pruning requires damped100')
@@ -111,6 +113,8 @@ def predict_scene(run_root,scene,*,b_holdout_start=0,frame_timing=False,amp_dtyp
                 if q.success:flow.reset(gray,q.inlier_pixels)
                 queries.append(dict(frame=t,map_version=q.map_version,map_max_frame=q.map_max_frame,success=q.success,T_P_depth=q.T_P_depth,inlier_pixels=q.inlier_pixels,seconds=q.seconds,reason=q.reason,reference_images=q.reference_images,reference_fallback=q.reference_fallback))
                 if mode!='off':queries[-1]['holdout']=q.holdout_metadata()
+            if arming.observe(t, q) and anchored is not None:
+                anchored.seed_sparse_reference(service.anchor_poses())
             # Output BEFORE correction. Query success affects output; repeat B affects memory.
             origin = (np.asarray(service.ref['U_reference_c2w'])[:3, 3]
                       if native_scale is not None and service.ref is not None else None)
@@ -133,7 +137,7 @@ def predict_scene(run_root,scene,*,b_holdout_start=0,frame_timing=False,amp_dtyp
             relocated = (torch.zeros_like(step.state['pos'][0][:, 0], dtype=torch.bool)
                          if pruning and tracker.threshold is not None else None)
             write_start = time.perf_counter()
-            if q is not None and q.success and memory_mode not in ('output_only', 'align_before_fuse'):
+            if arming.armed and q is not None and q.success and memory_mode not in ('output_only', 'align_before_fuse'):
                 delta=None
                 if mode=='selective':
                     gate_start=time.perf_counter()
@@ -163,6 +167,8 @@ def predict_scene(run_root,scene,*,b_holdout_start=0,frame_timing=False,amp_dtyp
                         image = step.state['imgpos'][0]
                         image.copy_(rigid_transform_points(image.double(), correction['Delta']))
             if anchored is not None:
+                # Native ownership is tracked before activation. Sparse ownership
+                # starts with the activation snapshot and successful writeback.
                 anchored.record_write(step.state, t, Tnative, writes, localized=event is not None)
             scale_changed = False
             if native_scale is not None and q is not None and q.success:
@@ -181,7 +187,7 @@ def predict_scene(run_root,scene,*,b_holdout_start=0,frame_timing=False,amp_dtyp
             else:service.update(t,None,None)
             after_map = time.perf_counter()
             memory_event = None
-            if anchored is not None and service.ref is not None and (service.version != prior_version or scale_changed):
+            if arming.armed and anchored is not None and service.ref is not None and (service.version != prior_version or scale_changed):
                 poses = service.anchor_poses()
                 if native_scale is not None:
                     anchor_origin = np.asarray(service.ref['U_reference_c2w'])[:3, 3]
@@ -202,6 +208,8 @@ def predict_scene(run_root,scene,*,b_holdout_start=0,frame_timing=False,amp_dtyp
                 torch.cuda.synchronize()
                 memory_end = time.perf_counter()
             row=dict(frame=t,raw_frame_id=raw,map_version=service.version,tracking_count=tracked,query_reason=reason,query_attempted=due,query_success=q.success if q else None,native_global_sha256=native_hash[-1],output_sha256=maps[-1],B_event=event,B_count=len(events))
+            if arming.min_inliers:
+                row.update(armed=arming.armed, writeback_activation_frame=arming.activation_frame)
             if gate is not None:row['B_gate']=gate
             if memory_event is not None:row['memory_reprojection']=memory_event
             if log is not None:
@@ -216,6 +224,9 @@ def predict_scene(run_root,scene,*,b_holdout_start=0,frame_timing=False,amp_dtyp
                                             memory_seconds=before_map-write_start + memory_end-after_map))
     dump(p/'index.json',dict(scene=scene,frames=cfg['frames'],raw_frame_ids=cfg['raw_frame_ids'],maps=maps,native_global_hashes=native_hash,input_tensor_hashes=tensor_hash));dump(p/'query_stream.json',queries);dump(p/'B_events.json',events)
     seal = dict(index_sha256=sha(p/'index.json'),query_sha256=sha(p/'query_stream.json'),B_sha256=sha(p/'B_events.json'),all_outputs_before_evaluation=True,GT_predictive_reads=0,wall_seconds=time.perf_counter()-tic,method='SGM3R')
+    if arming.min_inliers:
+        seal.update(writeback_arm_min_inliers=arming.min_inliers, armed=arming.armed,
+                    writeback_activation_frame=arming.activation_frame)
     if 'memory_correction' in cfg:
         seal['memory_correction'] = memory_mode
     if amp_dtype is not None or compact_logs:

@@ -41,6 +41,12 @@ class AnchoredMemory:
         self.image_anchor = anchor
         self.image_local = rigid_transform_points(state['imgpos'][0].double(), world_to_local)
 
+    def seed_sparse_reference(self, map_poses):
+        """Start tracking revisions in the current snapshot's sparse gauge."""
+        self.sparse_poses = {frame // self.keyframe_interval: pose
+                             for frame, pose in map_poses.items()}
+        self.registered = set(self.sparse_poses)
+
     def reproject(self, state, map_poses, *, relocated=None):
         changed = {}
         self.registered = {frame // self.keyframe_interval for frame in map_poses}

@@ -2,19 +2,23 @@
 
 **Sparse Geometry-Guided Memory Correction for Streaming 3D Reconstruction**
 
-The full method, **SGM3R (Full SE(3) Correction & Retroaction)**, runs in FP32. It combines Spatial Memory Proximity Fusion, Post-Fusion Memory Slot SE(3) Alignment, and Incremental Causal-Anchor SE(3) Retroaction. The NeuralRGBD presets use a Periodic Mapping & Relocalization Schedule with $T_{\text{map}}=8$ and $T_{\text{query}}=4$ model inputs after the first successful localization. Queries start with the eight most recent registered images and expand on failure. Successful queries export the current point map at the full PnP pose, using a 6-pixel PnP reprojection threshold. Depth-Assisted Relocalization Fallback is disabled.
+The full method, **SGM3R (Full SE(3) Correction & Retroaction)**, runs in FP32. It combines Spatial Memory Proximity Fusion, Post-Fusion Memory Slot SE(3) Alignment, and Incremental Causal-Anchor SE(3) Retroaction. The NeuralRGBD presets use a Periodic Mapping & Relocalization Schedule with $T_{\text{map}}=8$ and $T_{\text{query}}=4$ model inputs after the first successful localization. Queries start with the eight most recent registered images and expand on failure. Successful queries export the current point map at the full PnP pose, using a 6-pixel PnP reprojection threshold. The NeuralRGBD baseline enables writeback on the first accepted query with at least 100 inliers and keeps it enabled for the rest of the sequence. Depth-Assisted Relocalization Fallback is disabled.
 
 | NeuralRGBD method, stride 2 | Frame cap | Query PnP threshold | Sequences | Acc ↓ (mm) | Comp ↓ (mm) | NC ↑ |
 |---|---:|---:|---:|---:|---:|---:|
-| SGM3R | 300 | 6 px | 9 | 86.438 | 19.827 | 0.607811 |
-| SGM3R | 400 | 6 px | 9 | 103.270 | 28.111 | 0.612879 |
+| SGM3R + arming (sealed replay) | 300 | 6 px | 9 | 86.620 | 19.750 | 0.609750 |
+| SGM3R + arming (sealed replay) | 400 | 6 px | 9 | 103.453 | 28.034 | 0.614819 |
+| SGM3R + arming (fresh mapping) | 500 | 6 px | 9 | 124.661 | 32.482 | 0.614690 |
+| SGM3R + arming (sealed replay composite) | 500 | 6 px | 9 | 128.806 | 34.314 | 0.615637 |
+| SGM3R (ungated) | 300 | 6 px | 9 | 86.438 | 19.827 | 0.607811 |
+| SGM3R (ungated) | 400 | 6 px | 9 | 103.270 | 28.111 | 0.612879 |
 | Single-Frame Writeback (w/o Retroactive) | 300 | 6 px | 9 | 85.173 | 19.289 | 0.608310 |
 | Single-Frame Writeback (w/o Retroactive) | 400 | 6 px | 9 | 101.242 | 27.721 | 0.613700 |
 | Single-Frame Writeback (w/o Retroactive) | 300 | 12 px | 9 | 85.799 | 19.555 | 0.607314 |
 | Single-Frame Writeback (w/o Retroactive) | 400 | 12 px | 9 | 103.506 | 28.735 | 0.612265 |
 | Single-Frame Writeback (w/o Retroactive) | 500 | 12 px | 9 | 131.596 | 34.141 | 0.609227 |
 
-The 6 px rows come from paired predictions using the same sealed 400-frame sparse geometry and query stream. The 300-frame scores use causal prefixes. The 12 px rows use prefixes of the archived 500-frame Single-Frame Writeback (w/o Retroactive) run. Select `"memory_correction": "current"` to reproduce Single-Frame Writeback (w/o Retroactive), and set `"pnp_max_error": 12.0` for the archived threshold. The 7Scenes template maps every eight inputs and queries every four inputs after the first success. The archived 7Scenes result of 76.243 mm Acc, 21.404 mm Comp, and 0.575169 NC used Single-Frame Writeback (w/o Retroactive) with mapping and query intervals of four inputs. [Method and configurations](docs/method.md) · [中英术语对照](docs/method.md#terminology--术语对照)
+The 300- and 400-frame 6 px scores use paired predictions with the same sealed 400-frame geometry and query stream. The 300-frame scores use causal prefixes. The fresh 500-frame run rebuilds its causal maps and queries. Its streaming stage processed 4,158 sampled inputs at 2.27 FPS on an RTX 4090, including mapping, localization and prediction writes. The sealed 500-frame composite combines directly scored gate-affected scenes with ungated results for zero-delay scenes after bit-exact spot checks. The 12 px rows use prefixes of the archived 500-frame Single-Frame Writeback (w/o Retroactive) run. Select `"memory_correction": "current"` and `"writeback_arm_min_inliers": 0` to reproduce ungated Single-Frame Writeback (w/o Retroactive), and set `"pnp_max_error": 12.0` for the archived threshold. The 7Scenes template maps every eight inputs and queries every four inputs after the first success. The archived 7Scenes result of 76.243 mm Acc, 21.404 mm Comp, and 0.575169 NC used Single-Frame Writeback (w/o Retroactive) with mapping and query intervals of four inputs. [Method and configurations](docs/method.md) · [中英术语对照](docs/method.md#terminology--术语对照)
 
 ## Installation
 

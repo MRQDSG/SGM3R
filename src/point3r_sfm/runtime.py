@@ -12,8 +12,9 @@ def load_config(path):
     import json
     from .b_holdout import MODES
     from .pointer import MEMORY_MODES
+    from .writeback_arming import WritebackArming
     cfg=json.loads(Path(path).read_text())
-    allowed={'method','data_root','checkpoint','checkpoint_sha256','output_root','max_frames','scenes','dataset','schedule','keyframe_interval','query_interval','query_reference_limit','pnp_max_error','audit_B','b_holdout','local_extension','memory_correction','translation_damping','cross_anchor_pruning','depth_landmark_fallback'}
+    allowed={'method','data_root','checkpoint','checkpoint_sha256','output_root','max_frames','scenes','dataset','schedule','keyframe_interval','query_interval','query_reference_limit','pnp_max_error','audit_B','b_holdout','local_extension','memory_correction','translation_damping','cross_anchor_pruning','depth_landmark_fallback','writeback_arm_min_inliers'}
     extra=set(cfg)-allowed
     if extra:raise ValueError('unknown config keys: '+', '.join(sorted(extra)))
     if cfg.get('method','SGM3R') not in ('AR','SGM3R'):raise ValueError('only the frozen SGM3R (historical AR) main method is supported')
@@ -56,6 +57,7 @@ def load_config(path):
         raise ValueError('translation_damping requires damped_continuous or damped_welsch mode')
     if type(cfg.get('depth_landmark_fallback', False)) is not bool:
         raise ValueError('depth_landmark_fallback must be boolean')
+    WritebackArming(cfg.get('writeback_arm_min_inliers', 0), cfg['memory_correction'])
     return cfg
 
 def load_point3r_checkpoint(model_class, path):

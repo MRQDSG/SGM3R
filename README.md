@@ -35,6 +35,10 @@ python -m pip install -e .
 (cd third_party/point3r/src/croco/models/curope && python setup.py build_ext --inplace)
 ```
 
+The CUDA build enables fused RoPE3D for FP32 inference. Use the same kernel for Point3R and SGM3R when comparing FPS. The archived baseline scores in this README used the original PyTorch RoPE3D path.
+
+With fused RoPE3D, SGM3R measured **9.32 model-forward FPS** and **3.40 streaming FPS** on an RTX 4090 over 4,158 inputs from the nine NeuralRGBD sequences at the 500-frame cap. Forward FPS is the arithmetic mean of per-scene FPS, timed across synchronized image encoding and recurrent model steps. Streaming FPS divides the total input count by processing time and includes SfM, PnP, retroaction and prediction writes.
+
 Download `point3r_512.pth` from the [Point3R project](https://github.com/YkiWu/Point3R). The expected SHA-256 is `5f5f0134aa9272c8ec6d387d43869e65d05c6743124f2b781787a83ee995d6e6`. Checkpoints and benchmark datasets are obtained separately.
 
 ## Reproduction

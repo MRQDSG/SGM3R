@@ -1,6 +1,6 @@
 """SGM3R (historical AR): Adaptive + P_depth + repeat B."""
 from pathlib import Path
-import json,hashlib,random,time
+import json,hashlib,os,random,time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 import numpy as np
@@ -19,6 +19,8 @@ from .b_holdout import MODES,assess_writeback
 from .storage import save_map
 from .native import StockStepper
 from .runtime import load_point3r_checkpoint
+
+ENCODER_BATCH_SIZE = 100
 
 def native_pose(value):
     from scipy.spatial.transform import Rotation
@@ -41,9 +43,19 @@ def predict_scene(run_root,scene,*,b_holdout_start=0,frame_timing=False,amp_dtyp
         raise ValueError(f'unknown memory correction mode: {memory_mode}')
     if (p/'seal.json').exists():return
     if (p/'frame_events.jsonl').exists():raise RuntimeError('unsealed partial run: preserve it and use a fresh output_root')
-    torch.set_num_threads(8);cv2.setNumThreads(8);torch.manual_seed(0);np.random.seed(0);random.seed(0);torch.use_deterministic_algorithms(True);torch.backends.cuda.matmul.allow_tf32=False;torch.backends.cudnn.allow_tf32=False;torch.backends.cudnn.benchmark=False;torch.backends.cudnn.deterministic=True
+    torch.manual_seed(0)
+    np.random.seed(0)
+    random.seed(0)
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
     assert sha(cfg['checkpoint'])==cfg['checkpoint_sha256']
     model=load_point3r_checkpoint(Point3R, cfg['checkpoint']).cuda().eval()
+    fused_rope = getattr(model.rope3d, 'fused', None)
+    if fused_rope is None and os.environ.get('POINT3R_DISABLE_FUSED_ROPE3D') != '1':
+        raise RuntimeError(
+            'Fused CUDA RoPE3D is unavailable. Build the bundled curope extension '
+            'with python setup.py build_ext --inplace as described in the README.'
+        )
     if not amp_cache:
         model.requires_grad_(False)
     model.memory_mass_attention=False;model.elide_all_valid_memory_mask=True
@@ -71,10 +83,30 @@ def predict_scene(run_root,scene,*,b_holdout_start=0,frame_timing=False,amp_dtyp
     # The disabled outer scope retains PyTorch's weight-cast cache while
     # keeping autocast limited to the encoder and recurrent decoder.
     cache_scope = torch.autocast('cuda', dtype=amp_dtype, enabled=False) if amp_cache else nullcontext()
-    with service,ThreadPoolExecutor(max_workers=1) as pool,frame_log as log,torch.no_grad(),cache_scope,torch.backends.cuda.sdp_kernel(enable_flash=False,enable_math=False,enable_mem_efficient=True):
+    with service,ThreadPoolExecutor(max_workers=1) as pool,frame_log as log,torch.no_grad(),cache_scope:
         for t,raw in enumerate(cfg['raw_frame_ids']):
             if frame_timing:frame_start=time.perf_counter()
-            tensor,shape,gray,_,_=image_input(rgb_path(Path(cfg['data_root']),scene,raw,dataset),dataset);tensor_hash.append(hashlib.sha256(tensor.numpy().tobytes()).hexdigest());tracked=flow.advance(gray)
+            offset = t % ENCODER_BATCH_SIZE
+            encoder_seconds = 0.
+            if offset == 0:
+                frame_ids = cfg['raw_frame_ids'][t:t + ENCODER_BATCH_SIZE]
+                block = [image_input(rgb_path(Path(cfg['data_root']), scene, frame_id, dataset), dataset)[:3]
+                         for frame_id in frame_ids]
+                images = torch.cat([item[0] for item in block]).cuda()
+                shapes = torch.as_tensor(np.concatenate([item[1] for item in block]), device='cuda')
+                if frame_timing:
+                    torch.cuda.synchronize()
+                    encoder_start = time.perf_counter()
+                with torch.autocast('cuda', dtype=amp_dtype, enabled=amp_dtype is not None):
+                    features, positions, _ = model._encode_image(images, shapes)
+                if frame_timing:
+                    torch.cuda.synchronize()
+                    encoder_seconds = time.perf_counter() - encoder_start
+                encoded = features[-1]
+                del images, features
+            tensor, _, gray = block[offset]
+            tensor_hash.append(hashlib.sha256(tensor.numpy().tobytes()).hexdigest())
+            tracked = flow.advance(gray)
             if service.ready_at is not None:scheduler.ready(service.ready_at)
             due,reason=scheduler.decide(t,tracked);q=None
             mode=b_holdout if t>=b_holdout_start else 'off'
@@ -103,10 +135,11 @@ def predict_scene(run_root,scene,*,b_holdout_start=0,frame_timing=False,amp_dtyp
 
                     return align
             inference_start = time.perf_counter()
-            shape=torch.as_tensor(shape,device='cuda')
-            with torch.autocast('cuda', dtype=amp_dtype, enabled=amp_dtype is not None):
-                fe,pos,_=model._encode_image(tensor.cuda(),shape)
-            tracker.begin(t);pr=step.step(t,(shape,fe[-1],pos),before_write=before_write,amp_dtype=amp_dtype);writes=tracker.finish(step.state);native=pr['pts3d_in_other_view'][0].cpu().numpy();Tnative=native_pose(pr['camera_pose'][0].cpu().numpy());native_hash.append(hashlib.sha256(native.tobytes()).hexdigest())
+            frame_slice = slice(offset, offset + 1)
+            tracker.begin(t)
+            pr = step.step(t, (shapes[frame_slice], encoded[frame_slice], positions[frame_slice]),
+                           before_write=before_write, amp_dtype=amp_dtype)
+            writes=tracker.finish(step.state);native=pr['pts3d_in_other_view'][0].cpu().numpy();Tnative=native_pose(pr['camera_pose'][0].cpu().numpy());native_hash.append(hashlib.sha256(native.tobytes()).hexdigest())
             inference_end = time.perf_counter()
             if future is not None:
                 q,cached=future.result();assert q.map_max_frame<t;scheduler.accept(q)
@@ -218,12 +251,14 @@ def predict_scene(run_root,scene,*,b_holdout_start=0,frame_timing=False,amp_dtyp
             if frame_timing:
                 end = time.perf_counter()
                 frame_times.append(end-frame_start)
-                component_times.append(dict(frame=t, point3r_seconds=inference_end-inference_start,
+                component_times.append(dict(frame=t, point3r_seconds=encoder_seconds+inference_end-inference_start,
                                             sfm_replay_seconds=after_map-before_map,
                                             query_archived_seconds=q.seconds if q is not None else 0.,
                                             memory_seconds=before_map-write_start + memory_end-after_map))
     dump(p/'index.json',dict(scene=scene,frames=cfg['frames'],raw_frame_ids=cfg['raw_frame_ids'],maps=maps,native_global_hashes=native_hash,input_tensor_hashes=tensor_hash));dump(p/'query_stream.json',queries);dump(p/'B_events.json',events)
     seal = dict(index_sha256=sha(p/'index.json'),query_sha256=sha(p/'query_stream.json'),B_sha256=sha(p/'B_events.json'),all_outputs_before_evaluation=True,GT_predictive_reads=0,wall_seconds=time.perf_counter()-tic,method='SGM3R')
+    seal.update(encoder_batch_size=ENCODER_BATCH_SIZE, tf32=True,
+                fused_rope3d_enabled=fused_rope is not None)
     if arming.min_inliers:
         seal.update(writeback_arm_min_inliers=arming.min_inliers, armed=arming.armed,
                     writeback_activation_frame=arming.activation_frame)

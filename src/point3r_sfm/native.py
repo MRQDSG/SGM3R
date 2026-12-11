@@ -7,7 +7,7 @@ def clone(x,device=None):
  return x
 
 class StockStepper:
- """Same one-iteration expressions as stock _forward_merge, single-image encoding."""
+ """Apply the stock _forward_merge recurrence to one encoded image."""
  def __init__(self,model):self.model=model;self.state=None;self.event_kw=None
  def step(self,i,enc,capture=False,memory_weights=None,*,before_write=None,amp_dtype=None):
   m=self.model;shape,feat,pos=enc

@@ -35,9 +35,11 @@ python -m pip install -e .
 (cd third_party/point3r/src/croco/models/curope && python setup.py build_ext --inplace)
 ```
 
-The CUDA build enables fused RoPE3D for FP32 inference. Use the same kernel for Point3R and SGM3R when comparing FPS. The archived baseline scores in this README used the original PyTorch RoPE3D path.
+SGM3R defaults to fused CUDA RoPE3D, FP32 inference with CUDA matmul and cuDNN TF32 enabled, and image encoding in batches of up to 100 frames. Build the CUDA extension above before running prediction. A final short batch uses the remaining frames. The recurrent decoder, causal SfM/PnP and memory correction still run in frame order. This protocol buffers up to 100 RGB inputs before decoding each batch. The archived scores above used the original PyTorch RoPE3D and single-frame encoding.
 
-With fused RoPE3D, SGM3R measured **9.32 model-forward FPS** and **3.40 streaming FPS** on an RTX 4090 over 4,158 inputs from the nine NeuralRGBD sequences at the 500-frame cap. Forward FPS is the arithmetic mean of per-scene FPS, timed across synchronized image encoding and recurrent model steps. Streaming FPS divides the total input count by processing time and includes SfM, PnP, retroaction and prediction writes.
+An independent 300-frame NeuralRGBD run with the new defaults scored **82.35 mm Acc / 17.26 mm Comp / 0.6107 NC**, with **14.13 model-forward FPS** and **4.36 prediction FPS** (including mapping, localization, retroaction and prediction writes). The nine-scene Point3R run using the same 100-frame encoding protocol scored **77.88 mm / 17.52 mm / 0.6409** and **15.05 model-forward FPS**. Both runs use 198 frames for the shorter `thin_geometry` sequence.
+
+In a separate single-frame encoding run with fused RoPE3D, SGM3R measured **9.32 model-forward FPS** and **3.40 streaming FPS** on an RTX 4090 over 4,158 inputs from the nine NeuralRGBD sequences at the 500-frame cap. Forward FPS is the arithmetic mean of per-scene FPS, timed across synchronized image encoding and recurrent model steps. Streaming FPS divides the total input count by processing time and includes SfM, PnP, retroaction and prediction writes.
 
 Download `point3r_512.pth` from the [Point3R project](https://github.com/YkiWu/Point3R). The expected SHA-256 is `5f5f0134aa9272c8ec6d387d43869e65d05c6743124f2b781787a83ee995d6e6`. Checkpoints and benchmark datasets are obtained separately.
 

@@ -1,7 +1,15 @@
+import os
 import numpy as np  
 import torch
 import torch.nn as nn
 import math
+
+try:
+    from models.curope.curope3d import cuRoPE3D, _kernels
+except ImportError:
+    cuRoPE3D = None
+    _kernels = None
+
 
 class RoPE3DContinuous(nn.Module):
     def __init__(self, freq=100.0, F0=1.0):
@@ -9,6 +17,11 @@ class RoPE3DContinuous(nn.Module):
         self.base = freq
         self.base_list = [10.0, 100.0, 1000.0, 10000.0]
         self.F0 = F0
+        self.fused = (
+            cuRoPE3D(freq=freq, F0=F0)
+            if hasattr(_kernels, "rope_3d") and os.getenv("POINT3R_DISABLE_FUSED_ROPE3D") != "1"
+            else None
+        )
 
     @staticmethod
     def rotate_half(x):
@@ -35,6 +48,16 @@ class RoPE3DContinuous(nn.Module):
         return torch.mean(torch.stack(all_encoded, dim=0), dim=0)
         
     def forward(self, tokens, positions):
+        if (
+            self.fused is not None
+            and not torch.is_grad_enabled()
+            and tokens.is_cuda
+            and tokens.dtype == torch.float32
+            and positions.is_cuda
+            and positions.dtype == torch.float32
+            and positions.shape[1] > 0
+        ):
+            return self.fused(tokens, positions)
         len_tokens = tokens.shape[2]
         len_positions = positions.shape[1]
         assert len_tokens == len_positions or len_tokens == len_positions + 1, f"tokens: {len_tokens}, positions: {len_positions}"
